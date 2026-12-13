@@ -6,6 +6,7 @@ from cli.router_management_client import RouterManagementClient
 from cli.terminal import echo, fields, heading
 
 VECTOR_STORES_PATH = "/api/v1/storage/vector-stores"
+VECTOR_STORES_PAGE_SIZE = 100
 
 
 def list_vector_stores(
@@ -16,15 +17,33 @@ def list_vector_stores(
     """List vector stores through the canonical Router management API."""
 
     client = RouterManagementClient(endpoint, timeout=timeout, token_env=token_env)
-    data = client.request("GET", VECTOR_STORES_PATH).payload
-    stores = data.get("data") if isinstance(data, dict) else None
-    if not isinstance(stores, list):
-        stores = []
+    stores = _fetch_vector_stores(client)
 
     heading(f"Vector stores ({len(stores)})")
     fields((("Endpoint", client.base_url + VECTOR_STORES_PATH),))
     echo()
     _print_vector_stores(stores)
+
+
+def _fetch_vector_stores(client: RouterManagementClient) -> list:
+    """Read every page of the vector-store list."""
+
+    stores: list = []
+    after = ""
+    while True:
+        params = {"limit": str(VECTOR_STORES_PAGE_SIZE)}
+        if after:
+            params["after"] = after
+        data = client.request("GET", VECTOR_STORES_PATH, params=params).payload
+        page = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(page, list) or not page:
+            return stores
+        stores.extend(page)
+        last = page[-1]
+        last_id = str(last.get("id") or "") if isinstance(last, dict) else ""
+        if len(page) < VECTOR_STORES_PAGE_SIZE or not last_id or last_id == after:
+            return stores
+        after = last_id
 
 
 def _print_vector_stores(stores: list) -> None:

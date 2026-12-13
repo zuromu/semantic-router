@@ -180,6 +180,59 @@ def test_rag_list_rejects_endpoint_credentials():
     assert "RAGSECRET" not in result.stdout
 
 
+def _paged_stores(total: int, calls: list[dict]):
+    stores = [
+        {
+            "id": f"vs_{index:04d}",
+            "object": "vector_store",
+            "name": f"store-{index}",
+            "status": "active",
+            "backend_type": "memory",
+            "file_counts": {
+                "in_progress": 0,
+                "completed": 0,
+                "failed": 0,
+                "total": 0,
+            },
+        }
+        for index in range(total)
+    ]
+
+    def _request(method, url, **kwargs):
+        params = dict(kwargs.get("params") or {})
+        calls.append(params)
+        after = params.get("after")
+        start = 0
+        if after:
+            start = (
+                next(
+                    index for index, store in enumerate(stores) if store["id"] == after
+                )
+                + 1
+            )
+        limit = int(params.get("limit") or 20)
+        return _fake_response(
+            200, {"object": "list", "data": stores[start : start + limit]}
+        )
+
+    return _request
+
+
+def test_rag_list_follows_pagination(monkeypatch: pytest.MonkeyPatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        management_client.requests, "request", _paged_stores(101, calls)
+    )
+
+    result = CliRunner().invoke(main, ["storage", "vector-stores"])
+
+    assert result.exit_code == 0
+    combined = result.stdout
+    assert "Vector stores (101)" in combined
+    assert "vs_0100" in combined
+    assert [call.get("after") for call in calls] == [None, "vs_0099"]
+
+
 def test_rag_list_uses_canonical_path_and_token_env(monkeypatch: pytest.MonkeyPatch):
     request = MagicMock(
         return_value=_fake_response(200, {"object": "list", "data": []})
